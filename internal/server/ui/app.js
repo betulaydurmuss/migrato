@@ -273,6 +273,64 @@
     pageEl.innerHTML = html;
   }
 
+  /* ---------- runs ---------- */
+  async function startRun(action, steps) {
+    const name = ($("#by") && $("#by").value.trim()) || by();
+    if (!name) {
+      toast("Say who you are first: the history records it.", true);
+      $("#by") && $("#by").focus();
+      return;
+    }
+    setBy(name);
+    const what = action === "up" ? (steps === 1 ? "apply the next migration" : "apply every pending migration") : "roll back the newest migration";
+    if (!confirm(`This will ${what} on\n${state.meta.target}\n\nGo ahead?`)) return;
+    try {
+      state.run = await api("/api/run", "POST", { action, steps, by: name });
+      drawRun();
+      render();
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+
+  function drawRun() {
+    const el = $("#run");
+    const r = state.run;
+    if (!r) {
+      el.hidden = true;
+      return;
+    }
+    const evs = r.events || [];
+    const lines = [];
+    let total = 0;
+    let finished = 0;
+    for (const e of evs) {
+      if (e.kind === "start") total++;
+      if (e.kind === "done") finished++;
+    }
+    for (const e of evs) {
+      const t = `<span class="t">${esc(clock(e.at))}</span>`;
+      if (e.kind === "locked") lines.push(`<li>${t}<span>lock taken</span></li>`);
+      if (e.kind === "statement") lines.push(`<li class="now">${t}<span>${pad(e.version)} ${esc(e.direction)} · ${e.of > 1 ? `statement ${e.index} of ${e.of}, line ${e.line}: ` : ""}${esc(e.sql)}</span></li>`);
+      if (e.kind === "done") lines.push(`<li class="done">${t}<span>${pad(e.version)} ${esc(e.name)} ${esc(e.direction)} in ${esc(took(e.took_ms))}</span></li>`);
+      if (e.kind === "failed") lines.push(`<li class="failed">${t}<span>${pad(e.version)} ${esc(e.name)} failed</span></li>`);
+      if (e.kind === "released") lines.push(`<li>${t}<span>lock released</span></li>`);
+    }
+    const label = r.action === "up" ? "Applying" : r.action === "down" ? "Rolling back" : "Redoing";
+    const status = r.finished ? (r.error ? "failed" : "finished") : "running";
+    const pct = r.finished ? 100 : total ? Math.round((100 * finished) / Math.max(total, 1)) : 4;
+    el.innerHTML = `<div class="in"><div class="title"><b>${esc(label)}</b><span class="muted">started by ${esc(r.by)} at ${esc(clock(r.started))} · ${status}</span>
+      ${r.finished ? `<button class="btn x" id="closeRun">Close</button>` : ""}</div>
+      <div class="bar"><i data-w="${pct}"></i></div>
+      <ol>${lines.join("")}</ol>${r.error ? `<p class="err">${esc(r.error)}</p>` : ""}</div>`;
+    el.querySelector(".bar i").style.width = pct + "%";
+    const list = el.querySelector("ol");
+    list.scrollTop = list.scrollHeight;
+    const close = $("#closeRun");
+    if (close) close.addEventListener("click", () => { state.run = null; drawRun(); });
+    el.hidden = false;
+  }
+
   /* ---------- router ---------- */
   function route() {
     const h = location.hash.replace(/^#\/?/, "");
