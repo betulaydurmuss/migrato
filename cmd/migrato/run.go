@@ -28,6 +28,7 @@ func init() {
 		return change("redo", args, stdout, stderr)
 	}})
 	register(command{"status", "list migrations, applied and pending", statusCmd})
+	register(command{"verify", "check that applied files are unchanged and none are missing", verifyCmd})
 }
 
 func change(action string, args []string, stdout, stderr io.Writer) error {
@@ -176,5 +177,32 @@ func statusCmd(args []string, stdout, stderr io.Writer) error {
 	if n := len(migrator.Verify(plan)); n > 0 {
 		fmt.Fprintf(stdout, "%d problem(s); run migrato verify\n", n)
 	}
+	return nil
+}
+
+func verifyCmd(args []string, stdout, stderr io.Writer) error {
+	fs := newFlags("verify", stderr, "")
+	c := addCommon(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	t, files, err := c.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer t.Close()
+	hist, err := t.History(ctx)
+	if err != nil {
+		return err
+	}
+	problems := migrator.Verify(migrator.Plan(files, hist))
+	for _, p := range problems {
+		fmt.Fprintf(stdout, "%s: %s\n", p.Kind, p.Message)
+	}
+	if len(problems) > 0 {
+		return errFailed
+	}
+	fmt.Fprintf(stdout, "ok: %d file(s) match the history of %s\n", len(files), t.Describe())
 	return nil
 }
