@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="460" height="96" viewBox="0 0 460 96">
+  <path d="M30 12v72" stroke="#e4e4e2" stroke-width="4"/>
+  <circle cx="30" cy="24" r="8" fill="#e4e4e2"/>
+  <circle cx="30" cy="46" r="8" fill="#e4e4e2"/>
+  <circle cx="30" cy="72" r="7" fill="#18191b" stroke="#e4e4e2" stroke-width="3"/>
+  <path d="M10 59h44" stroke="#d97aa1" stroke-width="4" stroke-linecap="round"/>
+  <text x="74" y="60" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="48" font-weight="600" fill="#e4e4e2">migrato</text>
+  <text x="76" y="84" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" letter-spacing="0.4" fill="#84878c">PostgreSQL migrations, locked, checked and remembered</text>
+</svg>
