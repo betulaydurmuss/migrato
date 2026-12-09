@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>migrato</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/"><svg viewBox="0 0 20 24" aria-hidden="true"><path d="M5 2v20"/><circle cx="5" cy="6" r="2.4"/><circle cx="5" cy="12" r="2.4"/><circle class="open" cx="5" cy="18" r="2.4"/><path class="here" d="M1 15h14"/></svg>migrato</a>
+  <nav class="nav" aria-label="Pages">
+    <a href="#/" data-page="ladder">Migrations</a>
+    <a href="#/history" data-page="history">History</a>
+    <a href="#/lint" data-page="lint">Lint</a>
+  </nav>
+  <p class="where" id="where"></p>
+</header>
+<p class="toast" id="toast" hidden></p>
+<main id="page" class="page" tabindex="-1"></main>
+<section class="run" id="run" hidden aria-live="polite"></section>
+<footer class="foot" id="foot"></footer>
+<script src="app.js"></script>
+</body>
+</html>
