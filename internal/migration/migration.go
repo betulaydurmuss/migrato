@@ -17,10 +17,12 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Migration is one file.
@@ -175,4 +177,53 @@ func Load(fsys fs.FS, dir string) ([]*Migration, error) {
 // LoadDir reads migrations from a directory on disk.
 func LoadDir(dir string) ([]*Migration, error) {
 	return Load(os.DirFS(dir), ".")
+}
+
+var slug = regexp.MustCompile(`[^a-z0-9]+`)
+
+// Create writes a new, empty migration in dir, numbered after the newest
+// one there: the next integer for small numbers, the time for timestamps.
+func Create(dir, name string, now time.Time) (string, error) {
+	name = strings.Trim(slug.ReplaceAllString(strings.ToLower(name), "_"), "_")
+	if name == "" {
+		return "", errors.New("give the migration a name of letters or digits")
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", err
+	}
+	existing, err := Load(os.DirFS(dir), ".")
+	if err != nil {
+		return "", err
+	}
+	version := int64(1)
+	width := 4
+	if n := len(existing); n > 0 {
+		last := existing[n-1]
+		if last.Version >= 19000101000000 {
+			version = stamp(now)
+			if version <= last.Version {
+				version = last.Version + 1
+			}
+			width = 14
+		} else {
+			version = last.Version + 1
+			width = len(strings.SplitN(last.File, "_", 2)[0])
+		}
+	}
+	file := filepath.Join(dir, fmt.Sprintf("%0*d_%s.sql", width, version, name))
+	body := "-- migrate:up\n\n\n-- migrate:down\n\n"
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640) //nolint:gosec // a path the user chose
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.WriteString(body); err != nil {
+		f.Close()
+		return "", err
+	}
+	return file, f.Close()
+}
+
+func stamp(t time.Time) int64 {
+	v, _ := strconv.ParseInt(t.UTC().Format("20060102150405"), 10, 64)
+	return v
 }
