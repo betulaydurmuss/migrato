@@ -226,6 +226,8 @@ func (c *checker) statement(st migration.Statement) {
 		if slices.Contains(ws, "CONCURRENTLY") && !c.m.NoTx {
 			c.report("concurrently-in-transaction", st, "")
 		}
+	case at(ws, "ALTER", "TABLE"):
+		c.alterTable(st, ws)
 	case at(ws, "DROP", "TABLE"):
 		c.report("drop-table", st, "")
 	case at(ws, "TRUNCATE"):
@@ -261,4 +263,116 @@ func (c *checker) createIndex(st migration.Statement, ws []string) {
 		return
 	}
 	c.report("blocking-index", st, fmt.Sprintf("CREATE INDEX on %s without CONCURRENTLY blocks writes to it while the index builds", name(table)))
+}
+
+var volatile = []string{"RANDOM", "CLOCK_TIMESTAMP", "TIMEOFDAY", "GEN_RANDOM_UUID", "UUID_GENERATE_V4", "UUIDV7", "NEXTVAL", "TXID_CURRENT"}
+
+// alterTable splits ALTER TABLE into its comma-separated actions and
+// checks each.
+func (c *checker) alterTable(st migration.Statement, ws []string) {
+	rest := skipIfExists(ws[2:])
+	if len(rest) > 0 && rest[0] == "ONLY" {
+		rest = rest[1:]
+	}
+	if len(rest) == 0 {
+		return
+	}
+	table := name(rest[0])
+	fresh := c.created[table]
+	var actions [][]string
+	depth, from := 0, 1
+	for i := 1; i < len(rest); i++ {
+		switch rest[i] {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		case ",":
+			if depth == 0 {
+				actions = append(actions, rest[from:i])
+				from = i + 1
+			}
+		}
+	}
+	actions = append(actions, rest[from:])
+	for _, a := range actions {
+		c.alterAction(st, table, fresh, a)
+	}
+}
+
+func (c *checker) alterAction(st migration.Statement, table string, fresh bool, a []string) {
+	switch {
+	case at(a, "RENAME"):
+		c.report("rename", st, fmt.Sprintf("renaming in %s breaks code that uses the old name", table))
+	case at(a, "DROP", "COLUMN") || (at(a, "DROP") && len(a) > 1 && a[1] != "CONSTRAINT" && a[1] != "DEFAULT" && a[1] != "NOT"):
+		col := a[len(a)-1]
+		if at(a, "DROP", "COLUMN") {
+			col = skipIfExists(a[2:])[0]
+		}
+		c.report("drop-column", st, fmt.Sprintf("dropping %s.%s breaks code that still reads it", table, name(col)))
+	case at(a, "ADD", "COLUMN") || (at(a, "ADD") && len(a) > 1 && !slices.Contains([]string{"CONSTRAINT", "CHECK", "FOREIGN", "UNIQUE", "PRIMARY", "EXCLUDE"}, a[1])):
+		if fresh {
+			return
+		}
+		cols := a[1:]
+		if at(cols, "COLUMN") {
+			cols = cols[1:]
+		}
+		cols = skipIfExists(cols)
+		col := name(cols[0])
+		notNull := hasPair(a, "NOT", "NULL")
+		def := slices.Index(a, "DEFAULT")
+		if notNull && def < 0 {
+			c.report("not-null-without-default", st, fmt.Sprintf("%s.%s is NOT NULL without a DEFAULT; this fails once the table has rows", table, col))
+		}
+		if def >= 0 && def+1 < len(a) && slices.Contains(volatile, a[def+1]) {
+			c.report("volatile-default", st, fmt.Sprintf("%s.%s gets DEFAULT %s(), which rewrites %s", table, col, strings.ToLower(a[def+1]), table))
+		}
+		if slices.Contains(a, "REFERENCES") && !hasPair(a, "NOT", "VALID") {
+			c.report("constraint-not-valid", st, fmt.Sprintf("the foreign key on %s.%s is checked under a lock", table, col))
+		}
+		if slices.Contains(a, "UNIQUE") || hasPair(a, "PRIMARY", "KEY") {
+			c.report("unique-constraint", st, fmt.Sprintf("the unique index for %s.%s is built under an exclusive lock", table, col))
+		}
+	case at(a, "ADD"):
+		if fresh {
+			return
+		}
+		switch {
+		case slices.Contains(a, "USING") && slices.Contains(a, "INDEX"):
+		case slices.Contains(a, "UNIQUE") || hasPair(a, "PRIMARY", "KEY") || slices.Contains(a, "EXCLUDE"):
+			c.report("unique-constraint", st, fmt.Sprintf("the new constraint on %s builds its index under an exclusive lock", table))
+		case (slices.Contains(a, "FOREIGN") || slices.Contains(a, "CHECK")) && !hasPair(a, "NOT", "VALID"):
+			c.report("constraint-not-valid", st, fmt.Sprintf("the new constraint on %s is checked row by row under a lock", table))
+		}
+	case at(a, "ALTER"):
+		if fresh {
+			return
+		}
+		b := a[1:]
+		if at(b, "COLUMN") {
+			b = b[1:]
+		}
+		if len(b) < 2 {
+			return
+		}
+		col := name(b[0])
+		switch {
+		case at(b[1:], "TYPE") || at(b[1:], "SET", "DATA", "TYPE"):
+			c.report("column-type-change", st, fmt.Sprintf("changing the type of %s.%s usually rewrites %s", table, col, table))
+		case at(b[1:], "SET", "NOT", "NULL"):
+			c.report("set-not-null", st, fmt.Sprintf("SET NOT NULL on %s.%s scans %s under an exclusive lock", table, col, table))
+		}
+		// A default set on an existing column applies only to new rows:
+		// no rewrite, nothing to say.
+	}
+}
+
+func hasPair(ws []string, a, b string) bool {
+	for i := 0; i+1 < len(ws); i++ {
+		if ws[i] == a && ws[i+1] == b {
+			return true
+		}
+	}
+	return false
 }
