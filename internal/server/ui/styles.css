@@ -148,7 +148,6 @@ h2 { font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacin
 .finding.notice { border-color: var(--muted); }
 .finding b { font-weight: 600; }
 .finding p { margin: 0; color: var(--soft); }
-.side h2:first-child { margin-top: 0; }
 .records { list-style: none; margin: 0; padding: 0; font-size: 13.5px; }
 .records li { padding: 6px 0; border-bottom: 1px solid var(--faint); }
 .records .d { font-weight: 600; }
