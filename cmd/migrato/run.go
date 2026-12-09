@@ -151,13 +151,14 @@ func statusCmd(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	plan := migrator.Plan(files, hist)
+	problems := migrator.Verify(plan)
 	if *format == "json" {
 		for i := range plan {
 			plan[i].File = nil
 		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]any{"current": migrator.Current(plan), "migrations": plan, "problems": migrator.Verify(plan)})
+		return enc.Encode(map[string]any{"current": migrator.Current(plan), "migrations": plan, "problems": problems})
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "VERSION\tNAME\tSTATE\tAPPLIED\tBY")
@@ -178,7 +179,7 @@ func statusCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	tw.Flush()
 	fmt.Fprintf(stdout, "\n%s: at %04d, %d pending\n", t.Describe(), migrator.Current(plan), pending)
-	if n := len(migrator.Verify(plan)); n > 0 {
+	if n := len(problems); n > 0 {
 		fmt.Fprintf(stdout, "%d problem(s); run migrato verify\n", n)
 	}
 	return nil
