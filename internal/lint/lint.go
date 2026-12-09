@@ -153,6 +153,15 @@ func (c *checker) ignored(rule string, comments []string) bool {
 	if slices.Contains(c.opt.Disabled, rule) {
 		return true
 	}
+	for _, line := range comments {
+		if rest, ok := strings.CutPrefix(line, "migrato:ignore"); ok {
+			for _, r := range strings.FieldsFunc(rest, func(r rune) bool { return r == ',' || r == ' ' }) {
+				if r == rule {
+					return true
+				}
+			}
+		}
+	}
 	return false
 }
 
