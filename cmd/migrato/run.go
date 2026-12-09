@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/betulaydurmuss/migrato/internal/lint"
+	"github.com/betulaydurmuss/migrato/internal/migration"
 	"github.com/betulaydurmuss/migrato/internal/migrator"
 	"github.com/betulaydurmuss/migrato/internal/state"
 )
@@ -31,6 +32,7 @@ func init() {
 	register(command{"verify", "check that applied files are unchanged and none are missing", verifyCmd})
 	register(command{"history", "show who applied and rolled back what, and when", historyCmd})
 	register(command{"lock", "show who holds the migration lock", lockCmd})
+	register(command{"new", "create an empty migration file", newCmd})
 }
 
 func change(action string, args []string, stdout, stderr io.Writer) error {
@@ -265,5 +267,27 @@ func lockCmd(args []string, stdout, stderr io.Writer) error {
 		return nil
 	}
 	fmt.Fprintf(stdout, "held by %s\n", h)
+	return nil
+}
+
+func newCmd(args []string, stdout, stderr io.Writer) error {
+	fs := newFlags("new", stderr, "<name>")
+	dir := fs.String("dir", "migrations", "directory of migration files")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		fs.Usage()
+		return errUsage
+	}
+	name := fs.Arg(0)
+	for _, a := range fs.Args()[1:] {
+		name += "_" + a
+	}
+	p, err := migration.Create(*dir, name, time.Now())
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, p)
 	return nil
 }
