@@ -1,0 +1,39 @@
+# Lint migrations on every pull request, and apply them on deploy.
+# Copy into .github/workflows/ and set the DATABASE_URL secret.
+name: migrations
+on:
+  pull_request:
+    paths: ["migrations/**"]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  lint:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - run: go install github.com/betulaydurmuss/migrato/cmd/migrato@latest
+      # Findings show as annotations on the changed lines.
+      - run: migrato lint -dir migrations -format github
+  migrate:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency: production-migrations
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - run: go install github.com/betulaydurmuss/migrato/cmd/migrato@latest
+      - run: migrato verify -dir migrations
+        env:
+          MIGRATO_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - run: migrato up -dir migrations -by "ci:${{ github.actor }}" -lock-wait 2m
+        env:
+          MIGRATO_DATABASE_URL: ${{ secrets.DATABASE_URL }}
