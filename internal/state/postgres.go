@@ -151,6 +151,21 @@ func (p *Postgres) History(ctx context.Context) ([]Record, error) {
 	return out, nil
 }
 
+func timeouts(s Step, local bool) string {
+	scope := "SET "
+	if local {
+		scope = "SET LOCAL "
+	}
+	q := ""
+	if s.LockTimeout > 0 {
+		q += scope + "lock_timeout = " + strconv.FormatInt(s.LockTimeout.Milliseconds(), 10) + "; "
+	}
+	if s.StatementTimeout > 0 {
+		q += scope + "statement_timeout = " + strconv.FormatInt(s.StatementTimeout.Milliseconds(), 10) + "; "
+	}
+	return q
+}
+
 // Run applies a step. With a transaction the section and its history
 // row commit together; without one each statement commits on its own.
 func (p *Postgres) Run(ctx context.Context, s Step) (Record, error) {
@@ -159,6 +174,12 @@ func (p *Postgres) Run(ctx context.Context, s Step) (Record, error) {
 	start := time.Now()
 	if s.Migration.NoTx {
 		stmts := migration.Split(sql)
+		if q := timeouts(s, false); q != "" {
+			if _, err := p.conn.Exec(ctx, q); err != nil {
+				return Record{}, err
+			}
+			defer func() { _, _ = p.conn.Exec(context.Background(), "RESET lock_timeout; RESET statement_timeout") }()
+		}
 		for i, st := range stmts {
 			if s.OnStatement != nil {
 				s.OnStatement(i, len(stmts), st)
@@ -169,7 +190,7 @@ func (p *Postgres) Run(ctx context.Context, s Step) (Record, error) {
 		}
 		return p.record(ctx, s, time.Since(start))
 	}
-	if _, err := p.conn.Exec(ctx, "BEGIN"); err != nil {
+	if _, err := p.conn.Exec(ctx, "BEGIN; "+timeouts(s, true)); err != nil {
 		p.rollback()
 		return Record{}, err
 	}
