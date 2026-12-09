@@ -2,6 +2,7 @@ package pg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -243,4 +244,29 @@ func encode(a any) (*string, error) {
 		return nil, fmt.Errorf("unsupported type %T", a)
 	}
 	return &s, nil
+}
+
+// QuoteIdent quotes a name for use in SQL, such as a table name taken
+// from a flag. A dotted name is quoted part by part.
+func QuoteIdent(name string) string {
+	parts := strings.Split(name, ".")
+	for i, p := range parts {
+		parts[i] = `"` + strings.ReplaceAll(p, `"`, `""`) + `"`
+	}
+	return strings.Join(parts, ".")
+}
+
+// QuoteLiteral quotes a string for use in SQL.
+func QuoteLiteral(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+// ParseTime reads a timestamptz in PostgreSQL's ISO output.
+func ParseTime(s string) (time.Time, error) {
+	for _, layout := range []string{"2006-01-02 15:04:05.999999-07", "2006-01-02 15:04:05.999999-07:00", "2006-01-02 15:04:05.999999-07:00:00"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, errors.New("pg: unreadable timestamp " + strconv.Quote(s))
 }
