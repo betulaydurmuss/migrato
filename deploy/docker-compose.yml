@@ -1,0 +1,51 @@
+# A database, a one-shot service that applies the migrations in
+# ../migrations and exits, and the panel, read-only, on the host's
+# loopback. Other services can depend on "migrate" finishing first.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: app
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      retries: 30
+  migrate:
+    build:
+      context: ..
+    image: migrato:local
+    command: ["up", "-dir", "/migrations", "-lock-wait", "2m"]
+    environment:
+      MIGRATO_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-change-me}@db:5432/app?sslmode=disable
+      MIGRATO_BY: compose
+    volumes:
+      - ../migrations:/migrations:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+  panel:
+    image: migrato:local
+    command: ["serve", "-dir", "/migrations", "-addr", "0.0.0.0:8754", "-listen-any"]
+    environment:
+      MIGRATO_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-change-me}@db:5432/app?sslmode=disable
+      MIGRATO_TOKEN: ${MIGRATO_TOKEN:-change-me}
+    volumes:
+      - ../migrations:/migrations:ro
+    ports:
+      - "127.0.0.1:8754:8754"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  pgdata:
