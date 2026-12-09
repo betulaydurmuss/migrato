@@ -11,6 +11,7 @@
   const PAGES = {
     ladder: { render: ladderPage },
     migration: { render: migrationPage, nav: "ladder" },
+    history: { render: historyPage },
   };
 
   const state = { meta: null, route: null, seq: 0, run: null };
@@ -222,6 +223,32 @@
       ? `<ul class="records">${d.records.slice().reverse().map((r) => `<li><span class="d ${esc(r.direction)}">${r.direction === "up" ? "applied" : "rolled back"}</span> ${esc(date(r.at))} ${esc(clock(r.at))}<br><span class="muted">${esc(r.by)} on ${esc(r.host)} · ${esc(took(r.took_ms))}</span></li>`).join("")}</ul>`
       : `<p class="muted">Never applied.</p>`);
     pageEl.innerHTML = html + `<div class="cols"><div>${main}</div><aside class="side">${side}</aside></div>`;
+  }
+
+  /* ---------- history ---------- */
+  async function historyPage(seq) {
+    const rows = await api("/api/history");
+    if (seq !== state.seq) return;
+    if (!rows.length) {
+      pageEl.innerHTML = `<h1>History</h1><p class="empty">Nothing has been applied yet.</p>`;
+      return;
+    }
+    let html = `<h1>History</h1><p class="lede">Every migration applied or rolled back, newest first. Rows are only ever added.</p>`;
+    let day = "";
+    let open = false;
+    for (const r of rows) {
+      const d = date(r.at);
+      if (d !== day) {
+        if (open) html += `</table>`;
+        html += `<p class="day">${esc(d)}</p><table class="rows">`;
+        day = d;
+        open = true;
+      }
+      html += `<tr><td class="t">${esc(clock(r.at))}</td><td class="dir ${esc(r.direction)}">${r.direction === "up" ? "up" : "down"}</td>
+        <td><a href="#/m/${r.version}"><span class="mono muted">${pad(r.version)}</span> ${esc(r.name.replace(/_/g, " "))}</a></td>
+        <td class="took">${esc(took(r.took_ms))}</td><td class="by">${esc(r.by)} <span class="muted">on ${esc(r.host)}</span></td></tr>`;
+    }
+    pageEl.innerHTML = html + `</table>`;
   }
 
   /* ---------- router ---------- */
