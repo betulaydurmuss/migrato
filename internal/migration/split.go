@@ -212,3 +212,41 @@ func StripComments(sql string) string {
 	}
 	return b.String()
 }
+
+// Words returns the statement's words, upper-cased, with strings, quoted
+// names and dollar-quoted bodies each standing as one placeholder: "'",
+// `"name"` (kept as written) and "$". Punctuation that matters to the
+// lint rules comes through as its own word.
+func Words(sql string) []string {
+	var out []string
+	sc := &scanner{s: sql}
+	for sc.i < len(sql) {
+		at := sc.i
+		c := sql[at]
+		if sc.skip() {
+			switch {
+			case c == '\'':
+				out = append(out, "'")
+			case c == '"':
+				out = append(out, sql[at:sc.i])
+			case c == '$':
+				out = append(out, "$")
+			}
+			continue
+		}
+		if isWord(c) {
+			j := at
+			for j < len(sql) && (isWord(sql[j]) || sql[j] == '.') {
+				j++
+			}
+			out = append(out, strings.ToUpper(sql[at:j]))
+			sc.i = j
+			continue
+		}
+		if strings.ContainsRune("(),;=", rune(c)) {
+			out = append(out, string(c))
+		}
+		sc.i++
+	}
+	return out
+}
