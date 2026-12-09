@@ -181,6 +181,36 @@ func Up(ctx context.Context, opt Options, to int64, steps int) ([]state.Record, 
 	})
 }
 
+// Down rolls back applied migrations, newest first: steps of them, or
+// every one above version to.
+func Down(ctx context.Context, opt Options, to int64, steps int) ([]state.Record, error) {
+	if to <= 0 && steps <= 0 {
+		return nil, errors.New("say how far: -steps N or -to VERSION")
+	}
+	return run(ctx, opt, func(plan []Status) ([]state.Step, error) {
+		var out []state.Step
+		for i := len(plan) - 1; i >= 0; i-- {
+			s := plan[i]
+			if s.State == Pending {
+				continue
+			}
+			if (to > 0 && s.Version <= to) || (steps > 0 && len(out) == steps) {
+				break
+			}
+			switch {
+			case s.State == Missing:
+				return nil, fmt.Errorf("%04d %s is applied but its file is gone, so there is no down section to run", s.Version, s.Name)
+			case s.State == Changed && !opt.AllowChanged:
+				return nil, fmt.Errorf("%s was edited after it was applied; its down section may not match what is in the database (pass -allow-changed if it does)", s.File.File)
+			case !s.File.Reversible():
+				return nil, fmt.Errorf("%s has no down section and cannot be rolled back", s.File.File)
+			}
+			out = append(out, state.Step{Migration: s.File, Direction: state.Down})
+		}
+		return out, nil
+	})
+}
+
 // run takes the lock, reads the history under it, plans, and runs.
 func run(ctx context.Context, opt Options, decide func([]Status) ([]state.Step, error)) (done []state.Record, err error) {
 	t := opt.Target
