@@ -250,3 +250,22 @@ func Words(sql string) []string {
 	}
 	return out
 }
+
+// Locate turns a 1-based character position, as PostgreSQL reports it,
+// into a 1-based line and column of text.
+func Locate(text string, pos int) (line, col int) {
+	line, col = 1, 1
+	n := 1
+	for _, r := range text {
+		if n >= pos {
+			return line, col
+		}
+		if r == '\n' {
+			line, col = line+1, 1
+		} else {
+			col++
+		}
+		n++
+	}
+	return line, col
+}
