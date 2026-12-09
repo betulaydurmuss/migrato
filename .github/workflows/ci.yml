@@ -1,0 +1,73 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.6.2
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        postgres: ["14", "17"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: migrato_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      MIGRATO_TEST_DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/migrato_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -race -p 1 ./...
+      - name: demo migrations apply to a real server
+        run: |
+          go build -o /tmp/migrato ./cmd/migrato
+          mkdir -p /tmp/shop && cp internal/demo/migrations/*.sql /tmp/shop/
+          /tmp/migrato up -db "$MIGRATO_TEST_DATABASE_URL" -dir /tmp/shop -table ci_shop_history -lint=false -by ci
+          /tmp/migrato verify -db "$MIGRATO_TEST_DATABASE_URL" -dir /tmp/shop -table ci_shop_history
+          /tmp/migrato down -db "$MIGRATO_TEST_DATABASE_URL" -dir /tmp/shop -table ci_shop_history -to 0 || true
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        goos: [linux, darwin, windows]
+        goarch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/migrato
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: migrato:ci
