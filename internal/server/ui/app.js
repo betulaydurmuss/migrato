@@ -308,14 +308,15 @@
       if (e.kind === "start") total++;
       if (e.kind === "done") finished++;
     }
-    for (const e of evs) {
+    evs.forEach((e, i) => {
       const t = `<span class="t">${esc(clock(e.at))}</span>`;
+      const now = i === evs.length - 1 && !r.finished ? "now" : "";
       if (e.kind === "locked") lines.push(`<li>${t}<span>lock taken</span></li>`);
-      if (e.kind === "statement") lines.push(`<li class="now">${t}<span>${pad(e.version)} ${esc(e.direction)} · ${e.of > 1 ? `statement ${e.index} of ${e.of}, line ${e.line}: ` : ""}${esc(e.sql)}</span></li>`);
+      if (e.kind === "statement") lines.push(`<li class="${now}">${t}<span>${pad(e.version)} ${esc(e.direction)} · ${e.of > 1 ? `statement ${e.index} of ${e.of}, line ${e.line}: ` : ""}${esc(e.sql)}</span></li>`);
       if (e.kind === "done") lines.push(`<li class="done">${t}<span>${pad(e.version)} ${esc(e.name)} ${esc(e.direction)} in ${esc(took(e.took_ms))}</span></li>`);
       if (e.kind === "failed") lines.push(`<li class="failed">${t}<span>${pad(e.version)} ${esc(e.name)} failed</span></li>`);
       if (e.kind === "released") lines.push(`<li>${t}<span>lock released</span></li>`);
-    }
+    });
     const label = r.action === "up" ? "Applying" : r.action === "down" ? "Rolling back" : "Redoing";
     const status = r.finished ? (r.error ? "failed" : "finished") : "running";
     const pct = r.finished ? 100 : total ? Math.round((100 * finished) / Math.max(total, 1)) : 4;
