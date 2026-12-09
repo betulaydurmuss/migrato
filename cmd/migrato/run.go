@@ -29,6 +29,7 @@ func init() {
 	}})
 	register(command{"status", "list migrations, applied and pending", statusCmd})
 	register(command{"verify", "check that applied files are unchanged and none are missing", verifyCmd})
+	register(command{"history", "show who applied and rolled back what, and when", historyCmd})
 }
 
 func change(action string, args []string, stdout, stderr io.Writer) error {
@@ -205,4 +206,39 @@ func verifyCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "ok: %d file(s) match the history of %s\n", len(files), t.Describe())
 	return nil
+}
+
+func historyCmd(args []string, stdout, stderr io.Writer) error {
+	fs := newFlags("history", stderr, "")
+	c := addCommon(fs)
+	n := fs.Int("n", 20, "how many rows, newest first (0: all)")
+	format := fs.String("format", "text", "text or json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	t, _, err := c.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer t.Close()
+	hist, err := t.History(ctx)
+	if err != nil {
+		return err
+	}
+	if *n > 0 && len(hist) > *n {
+		hist = hist[len(hist)-*n:]
+	}
+	if *format == "json" {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(hist)
+	}
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "WHEN\tVERSION\tNAME\tDIRECTION\tTOOK\tBY\tHOST")
+	for i := len(hist) - 1; i >= 0; i-- {
+		r := hist[i]
+		fmt.Fprintf(tw, "%s\t%04d\t%s\t%s\t%s\t%s\t%s\n", r.At.Local().Format("2006-01-02 15:04"), r.Version, r.Name, r.Direction, short(r.Took), r.By, r.Host)
+	}
+	return tw.Flush()
 }
