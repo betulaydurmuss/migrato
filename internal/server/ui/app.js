@@ -12,6 +12,7 @@
     ladder: { render: ladderPage },
     migration: { render: migrationPage, nav: "ladder" },
     history: { render: historyPage },
+    lint: { render: lintPage },
   };
 
   const state = { meta: null, route: null, seq: 0, run: null };
@@ -249,6 +250,27 @@
         <td class="took">${esc(took(r.took_ms))}</td><td class="by">${esc(r.by)} <span class="muted">on ${esc(r.host)}</span></td></tr>`;
     }
     pageEl.innerHTML = html + `</table>`;
+  }
+
+  /* ---------- lint ---------- */
+  async function lintPage(seq) {
+    const l = await api("/api/lint");
+    if (seq !== state.seq) return;
+    const byFile = new Map();
+    for (const f of l.findings) {
+      if (!byFile.has(f.file)) byFile.set(f.file, []);
+      byFile.get(f.file).push(f);
+    }
+    const count = (sev) => l.findings.filter((f) => f.severity === sev).length;
+    let html = `<h1>Lint</h1><p class="lede">Statements that are quick on a laptop and hurt on a busy table. <b>${plural(count("error"), "error")}</b>, <b>${plural(count("warning"), "warning")}</b>, ${plural(count("notice"), "notice")}.</p>`;
+    if (!byFile.size) html += `<p class="empty">Nothing to say about any file.</p>`;
+    for (const [file, fs] of byFile) {
+      html += `<div class="lintfile"><h3><a href="#/m/${fs[0].version}"><span class="mono">${esc(file)}</span></a></h3>${fs.map((f) => `<div class="finding ${esc(f.severity)}"><b>line ${f.line}</b> · ${esc(f.message)} <span class="muted">(${esc(f.rule)})</span>${f.sql ? `<p class="mono">${esc(f.sql)}</p>` : ""}<p>${esc(f.advice)}</p></div>`).join("")}</div>`;
+    }
+    const off = new Set(l.disabled || []);
+    html += `<h2>Rules</h2><table class="rules">${l.rules.map((r) => `<tr class="${off.has(r.name) ? "off" : ""}"><td>${esc(r.name)}</td><td class="sev"><span class="tag ${esc(r.severity)}">${esc(r.severity)}</span></td><td>${esc(r.summary)}</td></tr>`).join("")}</table>
+      <p class="muted">Silence a rule for one statement with <code>-- migrato:ignore rule-name</code> on the line above it.</p>`;
+    pageEl.innerHTML = html;
   }
 
   /* ---------- router ---------- */
