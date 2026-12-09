@@ -211,6 +211,27 @@ func Down(ctx context.Context, opt Options, to int64, steps int) ([]state.Record
 	})
 }
 
+// Redo rolls back the newest applied migration and applies it again,
+// under one lock.
+func Redo(ctx context.Context, opt Options) ([]state.Record, error) {
+	return run(ctx, opt, func(plan []Status) ([]state.Step, error) {
+		for i := len(plan) - 1; i >= 0; i-- {
+			s := plan[i]
+			if s.State == Pending {
+				continue
+			}
+			if s.State == Missing {
+				return nil, fmt.Errorf("%04d %s is applied but its file is gone", s.Version, s.Name)
+			}
+			if !s.File.Reversible() {
+				return nil, fmt.Errorf("%s has no down section and cannot be redone", s.File.File)
+			}
+			return []state.Step{{Migration: s.File, Direction: state.Down}, {Migration: s.File, Direction: state.Up}}, nil
+		}
+		return nil, nil
+	})
+}
+
 // run takes the lock, reads the history under it, plans, and runs.
 func run(ctx context.Context, opt Options, decide func([]Status) ([]state.Step, error)) (done []state.Record, err error) {
 	t := opt.Target
