@@ -10,6 +10,7 @@
 
   const PAGES = {
     ladder: { render: ladderPage },
+    migration: { render: migrationPage, nav: "ladder" },
   };
 
   const state = { meta: null, route: null, seq: 0, run: null };
@@ -68,6 +69,63 @@
   }
   function setBy(v) {
     try { localStorage.setItem("migrato-by", v); } catch (e) { /* private mode */ }
+  }
+
+  /* ---------- SQL ---------- */
+  const KEYWORDS = new Set(("ADD ALTER ALWAYS AND AS ASC BETWEEN BIGINT BY CASCADE CHECK COLUMN COMMENT CONCURRENTLY CONSTRAINT CREATE DATA DEFAULT DELETE DESC DROP EXISTS FOREIGN FROM FUNCTION GENERATED IDENTITY IF IN INDEX INSERT INTEGER INTO IS KEY NOT NULL ON ONLY OR PRIMARY REFERENCES RENAME SELECT SET TABLE TEXT TIMESTAMPTZ TO TYPE UNIQUE UPDATE USING VALID VALIDATE VALUES WHERE WITH").split(" "));
+  // tokens cuts SQL into [class, text] pairs: c comment, s string, k keyword.
+  function tokens(sql) {
+    const out = [];
+    let i = 0;
+    while (i < sql.length) {
+      const rest = sql.slice(i);
+      let m;
+      if (rest.startsWith("--")) {
+        const e = rest.indexOf("\n");
+        m = ["c", e < 0 ? rest : rest.slice(0, e)];
+      } else if (rest.startsWith("/*")) {
+        const e = rest.indexOf("*/");
+        m = ["c", e < 0 ? rest : rest.slice(0, e + 2)];
+      } else if (rest[0] === "'") {
+        let j = 1;
+        while (j < rest.length && !(rest[j] === "'" && rest[j + 1] !== "'")) j += rest[j] === "'" ? 2 : 1;
+        m = ["s", rest.slice(0, j + 1)];
+      } else if ((m = /^\$[A-Za-z_]*\$/.exec(rest))) {
+        const tag = m[0];
+        const e = rest.indexOf(tag, tag.length);
+        m = ["s", e < 0 ? rest : rest.slice(0, e + tag.length)];
+      } else if ((m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest))) {
+        m = [KEYWORDS.has(m[0].toUpperCase()) ? "k" : "", m[0]];
+      } else {
+        m = ["", rest[0]];
+      }
+      out.push(m);
+      i += m[1].length;
+    }
+    return out;
+  }
+  // sqlBlock renders numbered lines starting at first, with findings
+  // shown under the line they point at.
+  function sqlBlock(sql, first, findings) {
+    const lines = [[]];
+    for (const [cls, text] of tokens(sql.replace(/\s+$/, ""))) {
+      text.split("\n").forEach((part, i) => {
+        if (i > 0) lines.push([]);
+        if (part) lines[lines.length - 1].push(cls ? `<span class="${cls}">${esc(part)}</span>` : esc(part));
+      });
+    }
+    const at = {};
+    for (const f of findings || []) (at[f.line] = at[f.line] || []).push(f);
+    return `<pre class="sql">${lines.map((l, i) => {
+      const n = first + i;
+      const fs = at[n] || [];
+      const worst = fs.some((f) => f.severity === "error") ? " error" : "";
+      return `<div class="ln${fs.length ? " flag" + worst : ""}"><span class="no">${n}</span><span class="tx">${l.join("")}</span></div>` +
+        fs.map(findingHTML).join("");
+    }).join("")}</pre>`;
+  }
+  function findingHTML(f) {
+    return `<div class="finding ${esc(f.severity)}"><b>${esc(f.severity)}</b> · ${esc(f.message)} <span class="muted">(${esc(f.rule)})</span><p>${esc(f.advice)}</p></div>`;
   }
 
   /* ---------- the ladder ---------- */
@@ -129,6 +187,41 @@
     const byEl = $("#by");
     if (byEl) byEl.addEventListener("change", () => setBy(byEl.value.trim()));
     pageEl.querySelectorAll("[data-run]").forEach((b) => b.addEventListener("click", () => startRun(b.dataset.run, Number(b.dataset.steps))));
+  }
+
+  /* ---------- one migration ---------- */
+  async function migrationPage(seq, version) {
+    let d;
+    try {
+      d = await api("/api/migrations/" + encodeURIComponent(version));
+    } catch (e) {
+      if (seq === state.seq) pageEl.innerHTML = `<h1>Migration ${esc(version)}</h1><p class="empty">${esc(e.message)}</p>`;
+      return;
+    }
+    if (seq !== state.seq) return;
+    const stateText = { applied: "applied", pending: "pending", changed: "applied, but the file was edited since", missing: "applied, but the file is gone" }[d.state] || d.state;
+    const rec = d.record;
+    let html = `<p class="muted"><a href="#/">Migrations</a> /</p>
+      <div class="head"><span class="v">${pad(d.version)}</span><h1>${esc(d.name.replace(/_/g, " "))}</h1></div>
+      <dl class="meta">
+        <dt>state</dt><dd>${esc(stateText)}${rec ? ` · ${esc(date(rec.at))} by ${esc(rec.by)} on ${esc(rec.host)}, took ${esc(took(rec.took_ms))}` : ""}</dd>
+        ${d.file_name ? `<dt>file</dt><dd class="mono">${esc(d.file_name)}</dd>` : ""}
+        ${d.file_name ? `<dt>runs</dt><dd>${d.no_transaction ? "statement by statement, without a transaction" : "in one transaction, with its history row"}</dd>` : ""}
+        ${d.checksum ? `<dt>checksum</dt><dd class="mono">${esc(d.checksum.slice(0, 16))}${d.state === "changed" ? ` <span class="tag changed">recorded ${esc(rec.checksum.slice(0, 16))}</span>` : ""}</dd>` : ""}
+      </dl>`;
+    let main = "";
+    if (d.up) {
+      main += `<h2>Up · ${plural(d.statements.length, "statement")}</h2>` + sqlBlock(d.up, d.up_line, d.findings_list);
+      const fileLevel = d.findings_list.filter((f) => !f.sql);
+      if (fileLevel.length) main += fileLevel.map(findingHTML).join("");
+      main += `<h2>Down</h2>` + (d.reversible ? sqlBlock(d.down, d.down_line, []) : `<p class="muted">No down section: this migration cannot be rolled back.</p>`);
+    } else {
+      main += `<p class="empty">There is no file for this migration any more; only its history is left.</p>`;
+    }
+    const side = `<h2>History</h2>` + (d.records.length
+      ? `<ul class="records">${d.records.slice().reverse().map((r) => `<li><span class="d ${esc(r.direction)}">${r.direction === "up" ? "applied" : "rolled back"}</span> ${esc(date(r.at))} ${esc(clock(r.at))}<br><span class="muted">${esc(r.by)} on ${esc(r.host)} · ${esc(took(r.took_ms))}</span></li>`).join("")}</ul>`
+      : `<p class="muted">Never applied.</p>`);
+    pageEl.innerHTML = html + `<div class="cols"><div>${main}</div><aside class="side">${side}</aside></div>`;
   }
 
   /* ---------- router ---------- */
