@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/betulaydurmuss/migrato/internal/lint"
+	"github.com/betulaydurmuss/migrato/internal/pg"
 )
 
 func call(args ...string) (int, string, string) {
@@ -151,6 +153,19 @@ func TestPostgres(t *testing.T) {
 	dsn := os.Getenv("MIGRATO_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("MIGRATO_TEST_DATABASE_URL not set")
+	}
+	cfg, err := pg.ParseURL(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pg.Connect(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = conn.Exec(context.Background(), "DROP TABLE IF EXISTS cmd_test_history, cmd_widgets")
+	conn.Close()
+	if err != nil {
+		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	write(t, dir, "0001_cmd_widgets.sql", "-- migrate:up\nCREATE TABLE cmd_widgets (id int);\n-- migrate:down\nDROP TABLE cmd_widgets;\n")
