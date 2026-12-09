@@ -62,8 +62,10 @@ type Server struct {
 
 	readMu sync.Mutex
 
-	mu  sync.Mutex
-	run *Run
+	mu     sync.Mutex
+	run    *Run
+	subs   map[chan []byte]struct{}
+	lastID int64
 }
 
 // Run is the latest run started from the panel.
@@ -89,7 +91,7 @@ func New(opt Options) *Server {
 		opt.Poll = 3 * time.Second
 	}
 	opt.Meta.CanApply = opt.Connect != nil
-	s := &Server{opt: opt, mux: http.NewServeMux()}
+	s := &Server{opt: opt, mux: http.NewServeMux(), subs: map[chan []byte]struct{}{}}
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
@@ -99,8 +101,39 @@ func New(opt Options) *Server {
 	s.mux.Handle("GET /api/migrations/{version}", s.guard(s.migration))
 	s.mux.Handle("GET /api/history", s.guard(s.history))
 	s.mux.Handle("GET /api/lint", s.guard(s.lint))
+	s.mux.Handle("GET /api/stream", s.guard(s.stream))
 	s.mux.Handle("GET /", uiHandler())
 	return s
+}
+
+// Watch polls the history until ctx ends and tells the panel when a run
+// made elsewhere changed it.
+func (s *Server) Watch(ctx context.Context) {
+	t := time.NewTicker(s.opt.Poll)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		h, err := s.readHistory(ctx)
+		if err != nil {
+			continue
+		}
+		var last int64
+		if n := len(h); n > 0 {
+			last = h[n-1].ID
+		}
+		s.mu.Lock()
+		changed := last != s.lastID
+		first := s.lastID == 0 && last != 0
+		s.lastID = last
+		s.mu.Unlock()
+		if changed && !first {
+			s.broadcast("changed", map[string]int64{"last_id": last})
+		}
+	}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -304,4 +337,61 @@ func (s *Server) lint(w http.ResponseWriter, _ *http.Request) {
 		fs = []lint.Finding{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"findings": fs, "rules": lint.Rules, "disabled": s.opt.Lint.Disabled})
+}
+
+func (s *Server) broadcast(kind string, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	msg := []byte("event: " + kind + "\ndata: " + string(b) + "\n\n")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.subs {
+		select {
+		case c <- msg:
+		default:
+		}
+	}
+}
+
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	c := make(chan []byte, 64)
+	s.mu.Lock()
+	s.subs[c] = struct{}{}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.subs, c)
+		s.mu.Unlock()
+	}()
+	_, _ = w.Write([]byte("event: hello\ndata: {}\n\n"))
+	fl.Flush()
+	beat := time.NewTicker(s.opt.Heartbeat)
+	defer beat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case m := <-c:
+			if _, err := w.Write(m); err != nil {
+				return
+			}
+			fl.Flush()
+		case <-beat.C:
+			if _, err := w.Write([]byte(": beat\n\n")); err != nil {
+				return
+			}
+			fl.Flush()
+		}
+	}
 }
