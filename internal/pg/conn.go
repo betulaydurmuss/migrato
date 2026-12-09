@@ -114,7 +114,7 @@ func (c *Conn) startup() error {
 	}
 	c.buf = append(c.buf, 0)
 	binary.BigEndian.PutUint32(c.buf, uint32(len(c.buf))) //nolint:gosec // small
-	if _, err := c.nc.Write(c.buf); err != nil {
+	if err := c.flush(); err != nil {
 		return err
 	}
 	if err := c.authenticate(); err != nil {
