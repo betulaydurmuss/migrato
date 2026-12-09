@@ -111,7 +111,7 @@ func dollarTag(s string) string {
 		if c == '$' {
 			return s[:j+1]
 		}
-		if !(c == '_' || unicode.IsLetter(rune(c)) || (j > 1 && c >= '0' && c <= '9')) {
+		if c != '_' && !unicode.IsLetter(rune(c)) && (j <= 1 || c < '0' || c > '9') {
 			return ""
 		}
 	}
@@ -224,12 +224,12 @@ func Words(sql string) []string {
 		at := sc.i
 		c := sql[at]
 		if sc.skip() {
-			switch {
-			case c == '\'':
+			switch c {
+			case '\'':
 				out = append(out, "'")
-			case c == '"':
+			case '"':
 				out = append(out, sql[at:sc.i])
-			case c == '$':
+			case '$':
 				out = append(out, "$")
 			}
 			continue

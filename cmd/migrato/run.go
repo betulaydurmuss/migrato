@@ -177,7 +177,7 @@ func statusCmd(args []string, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintf(tw, "%04d\t%s\t%s\t%s\t%s\n", s.Version, s.Name, st, at, who)
 	}
-	tw.Flush()
+	_ = tw.Flush()
 	fmt.Fprintf(stdout, "\n%s: at %04d, %d pending\n", t.Describe(), migrator.Current(plan), pending)
 	if n := len(problems); n > 0 {
 		fmt.Fprintf(stdout, "%d problem(s); run migrato verify\n", n)

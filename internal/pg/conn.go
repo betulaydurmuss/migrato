@@ -54,12 +54,12 @@ func Connect(ctx context.Context, cfg Config) (*Conn, error) {
 	}
 	c := &Conn{cfg: cfg, nc: nc, params: map[string]string{}}
 	if err := c.startTLS(); err != nil {
-		nc.Close()
+		_ = nc.Close()
 		return nil, err
 	}
 	c.r = bufio.NewReaderSize(c.nc, 16<<10)
 	if err := c.startup(); err != nil {
-		c.nc.Close()
+		_ = c.nc.Close()
 		return nil, err
 	}
 	_ = c.nc.SetDeadline(time.Time{})
@@ -80,7 +80,7 @@ func (c *Conn) startTLS() error {
 	if _, err := io.ReadFull(c.nc, answer[:]); err != nil {
 		return err
 	}
-	switch answer[0] {
+	switch a := answer[0]; a {
 	case 'S':
 	case 'N':
 		if c.cfg.SSLMode == SSLPrefer {
@@ -88,7 +88,7 @@ func (c *Conn) startTLS() error {
 		}
 		return fmt.Errorf("pg: the server does not offer TLS and sslmode is %s", c.cfg.SSLMode)
 	default:
-		return fmt.Errorf("pg: unexpected answer %q to the TLS request", answer[0])
+		return fmt.Errorf("pg: unexpected answer %q to the TLS request", a)
 	}
 	conf := &tls.Config{ServerName: c.cfg.Host, MinVersion: tls.VersionTLS12}
 	if c.cfg.SSLMode != SSLVerifyFull {

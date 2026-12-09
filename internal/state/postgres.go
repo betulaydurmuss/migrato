@@ -35,7 +35,7 @@ func OpenPostgres(ctx context.Context, cfg pg.Config, table string) (*Postgres, 
 		return nil, err
 	}
 	h := fnv.New64a()
-	h.Write([]byte("migrato\x00" + cfg.Database + "\x00" + table))
+	_, _ = h.Write([]byte("migrato\x00" + cfg.Database + "\x00" + table))
 	p := &Postgres{conn: c, table: table, key: int64(h.Sum64() >> 1)} //nolint:gosec // shifted into range
 	c.OnNotice = func(e *pg.Error) { p.Notices = append(p.Notices, e.Message) }
 	return p, nil
@@ -101,8 +101,8 @@ func (p *Postgres) Lock(ctx context.Context, wait time.Duration) (func() error, 
 
 // Holder looks the lock up in pg_locks.
 func (p *Postgres) Holder(ctx context.Context) (*Holder, error) {
-	hi := uint64(p.key) >> 32 //nolint:gosec // the key is positive
-	lo := uint64(p.key) & 0xffffffff
+	k := uint64(p.key) //nolint:gosec // the key is positive
+	hi, lo := k>>32, k&0xffffffff
 	res, err := p.conn.Query(ctx, `SELECT a.pid, coalesce(a.application_name, ''), coalesce(a.usename, ''), coalesce(a.client_addr::text, ''), a.backend_start, coalesce(a.state, '')
 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
 WHERE l.locktype = 'advisory' AND l.granted AND l.classid::bigint = $1 AND l.objid::bigint = $2 AND l.objsubid = 1

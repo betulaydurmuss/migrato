@@ -220,7 +220,7 @@ func Create(dir, name string, now time.Time) (string, error) {
 		return "", err
 	}
 	if _, err := f.WriteString(body); err != nil {
-		f.Close()
+		_ = f.Close()
 		return "", err
 	}
 	return file, f.Close()
