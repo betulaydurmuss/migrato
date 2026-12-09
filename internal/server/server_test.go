@@ -91,7 +91,7 @@ func TestStatusAndPages(t *testing.T) {
 	if code := get(t, srv.URL+"/api/migrations/8", &d); code != 200 {
 		t.Fatal(code)
 	}
-	if len(d.Records) != 3 || len(d.Statements) != 2 || d.UpLine != 4 || !strings.Contains(d.Down, "DROP CONSTRAINT") {
+	if len(d.Records) != 3 || len(d.Statements) != 2 || d.UpLine != 4 || !strings.Contains(d.Down, "DROP CONSTRAINT") || d.Findings == nil {
 		t.Fatalf("%+v", d)
 	}
 	if code := get(t, srv.URL+"/api/migrations/99", nil); code != 404 {

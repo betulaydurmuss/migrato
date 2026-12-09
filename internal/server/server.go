@@ -305,7 +305,9 @@ func (s *Server) migration(w http.ResponseWriter, r *http.Request) {
 		if f.Version == v {
 			d.Up, d.Down, d.UpLine, d.DownLine, d.Checksum = f.Up, f.Down, f.UpLine, f.DownLine, f.Checksum
 			d.Statements = migration.Split(f.Up)
-			d.Findings = lint.Check(f, s.opt.Lint)
+			if fs := lint.Check(f, s.opt.Lint); fs != nil {
+				d.Findings = fs
+			}
 		}
 	}
 	for _, rec := range hist {
