@@ -30,6 +30,7 @@ func init() {
 	register(command{"status", "list migrations, applied and pending", statusCmd})
 	register(command{"verify", "check that applied files are unchanged and none are missing", verifyCmd})
 	register(command{"history", "show who applied and rolled back what, and when", historyCmd})
+	register(command{"lock", "show who holds the migration lock", lockCmd})
 }
 
 func change(action string, args []string, stdout, stderr io.Writer) error {
@@ -241,4 +242,28 @@ func historyCmd(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(tw, "%s\t%04d\t%s\t%s\t%s\t%s\t%s\n", r.At.Local().Format("2006-01-02 15:04"), r.Version, r.Name, r.Direction, short(r.Took), r.By, r.Host)
 	}
 	return tw.Flush()
+}
+
+func lockCmd(args []string, stdout, stderr io.Writer) error {
+	fs := newFlags("lock", stderr, "")
+	c := addCommon(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	t, _, err := c.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer t.Close()
+	h, err := t.Holder(ctx)
+	if err != nil {
+		return err
+	}
+	if h == nil {
+		fmt.Fprintln(stdout, "free: no run holds the lock")
+		return nil
+	}
+	fmt.Fprintf(stdout, "held by %s\n", h)
+	return nil
 }
