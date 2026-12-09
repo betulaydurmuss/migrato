@@ -359,6 +359,23 @@
     again = setTimeout(render, 250);
   }
 
+  /* ---------- live ---------- */
+  function listen() {
+    const es = new EventSource("/api/stream" + (token ? "?token=" + encodeURIComponent(token) : ""));
+    es.addEventListener("run", (ev) => {
+      const e = JSON.parse(ev.data);
+      if (!state.run || state.run.finished) state.run = { action: "up", by: "someone", started: e.at, events: [] };
+      state.run.events.push(e);
+      drawRun();
+    });
+    es.addEventListener("finished", (ev) => {
+      state.run = JSON.parse(ev.data);
+      drawRun();
+      if (state.run.error) toast("The run failed; see the sheet below.", true);
+      soon();
+    });
+    es.addEventListener("changed", soon);
+  }
 
   async function start() {
     try {
@@ -368,9 +385,17 @@
       return;
     }
     $("#where").textContent = state.meta.mode === "demo" ? "demo · in memory" : state.meta.dir;
-    $("#foot").textContent = `migrato ${state.meta.version}`;
+    $("#foot").textContent = `migrato ${state.meta.version} · ${state.meta.can_apply ? "this panel can run migrations" : "this panel only looks; start it with -allow-apply to run migrations from here"}`;
+    try {
+      const r = await api("/api/run");
+      if (r && !r.finished) {
+        state.run = r;
+        drawRun();
+      }
+    } catch (e) { /* no run */ }
     window.addEventListener("hashchange", render);
     render();
+    listen();
   }
 
   start();
