@@ -103,6 +103,12 @@ func Check(m *migration.Migration, opt Options) []Finding {
 	for _, st := range stmts {
 		c.statement(st)
 	}
+	if m.NoTx && len(stmts) > 1 {
+		c.fileLevel("several-without-transaction", fmt.Sprintf("%d statements in a -- migrate:no-transaction migration", len(stmts)))
+	}
+	if !m.Reversible() {
+		c.fileLevel("irreversible", "")
+	}
 	sort.SliceStable(c.out, func(i, j int) bool { return c.out[i].Line < c.out[j].Line })
 	return c.out
 }
@@ -162,6 +168,29 @@ func (c *checker) report(rule string, st migration.Statement, message string) {
 		Rule: rule, Severity: r.Severity, Message: message, Advice: r.Advice,
 		Version: c.m.Version, File: c.m.File, Line: c.m.UpLine + st.Line - 1, SQL: firstLine(st.SQL),
 	})
+}
+
+// fileLevel reports a finding about the whole file. It is silenced by a
+// migrato:ignore comment anywhere in the file.
+func (c *checker) fileLevel(rule, message string) {
+	var comments []string
+	for _, l := range strings.Split(c.m.Up+"\n"+c.m.Down, "\n") {
+		if s, ok := strings.CutPrefix(strings.TrimSpace(l), "--"); ok {
+			comments = append(comments, strings.TrimSpace(s))
+		}
+	}
+	if c.ignored(rule, comments) {
+		return
+	}
+	r, _ := RuleByName(rule)
+	if message == "" {
+		message = r.Summary
+	}
+	line := c.m.UpLine - 1
+	if rule == "irreversible" && c.m.DownLine > 0 {
+		line = c.m.DownLine - 1
+	}
+	c.out = append(c.out, Finding{Rule: rule, Severity: r.Severity, Message: message, Advice: r.Advice, Version: c.m.Version, File: c.m.File, Line: max(line, 1)})
 }
 
 func firstLine(sql string) string {
