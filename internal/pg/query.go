@@ -23,6 +23,30 @@ func (r *Result) Affected() int64 {
 	return n
 }
 
+// watch cancels the running query on the server if ctx ends first.
+func (c *Conn) watch(ctx context.Context) func() {
+	if ctx.Done() == nil {
+		return func() {}
+	}
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		select {
+		case <-ctx.Done():
+			cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if c.Cancel(cctx) != nil {
+				// The server could not be told; break the connection
+				// instead so the caller is not left waiting.
+				_ = c.Close()
+			}
+			cancel()
+		case <-done:
+		}
+	}()
+	return func() { close(done); <-stopped }
+}
+
 // Exec runs one or more statements with the simple query protocol and
 // returns the result of each. Without an explicit BEGIN the server runs
 // them all in one implicit transaction. On error the results so far are
@@ -38,6 +62,8 @@ func (c *Conn) Exec(ctx context.Context, sql string) ([]Result, error) {
 	c.message('Q')
 	c.buf = append(append(c.buf, sql...), 0)
 	c.finish(start)
+	stop := c.watch(ctx)
+	defer stop()
 	if err := c.flush(); err != nil {
 		return nil, err
 	}
@@ -97,6 +123,8 @@ func (c *Conn) Query(ctx context.Context, sql string, args ...any) (*Result, err
 	c.message('S')
 	c.finish(start)
 
+	stop := c.watch(ctx)
+	defer stop()
 	if err := c.flush(); err != nil {
 		return nil, err
 	}
