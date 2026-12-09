@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/betulaydurmuss/migrato/internal/lint"
@@ -25,6 +27,7 @@ func init() {
 	register(command{"redo", "roll back the newest migration and apply it again", func(args []string, stdout, stderr io.Writer) error {
 		return change("redo", args, stdout, stderr)
 	}})
+	register(command{"status", "list migrations, applied and pending", statusCmd})
 }
 
 func change(action string, args []string, stdout, stderr io.Writer) error {
@@ -122,5 +125,56 @@ func change(action string, args []string, stdout, stderr io.Writer) error {
 	}
 	cur := migrator.Current(migrator.Plan(files, hist))
 	fmt.Fprintf(stdout, "done: %d step(s), now at %04d\n", len(done), cur)
+	return nil
+}
+
+func statusCmd(args []string, stdout, stderr io.Writer) error {
+	fs := newFlags("status", stderr, "")
+	c := addCommon(fs)
+	format := fs.String("format", "text", "text or json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	t, files, err := c.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer t.Close()
+	hist, err := t.History(ctx)
+	if err != nil {
+		return err
+	}
+	plan := migrator.Plan(files, hist)
+	if *format == "json" {
+		for i := range plan {
+			plan[i].File = nil
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"current": migrator.Current(plan), "migrations": plan, "problems": migrator.Verify(plan)})
+	}
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "VERSION\tNAME\tSTATE\tAPPLIED\tBY")
+	pending := 0
+	for _, s := range plan {
+		at, who := "", ""
+		if s.Record != nil {
+			at, who = s.Record.At.Local().Format("2006-01-02 15:04"), s.Record.By
+		}
+		st := string(s.State)
+		if s.OutOfTurn {
+			st += " (out of turn)"
+		}
+		if s.State == migrator.Pending {
+			pending++
+		}
+		fmt.Fprintf(tw, "%04d\t%s\t%s\t%s\t%s\n", s.Version, s.Name, st, at, who)
+	}
+	tw.Flush()
+	fmt.Fprintf(stdout, "\n%s: at %04d, %d pending\n", t.Describe(), migrator.Current(plan), pending)
+	if n := len(migrator.Verify(plan)); n > 0 {
+		fmt.Fprintf(stdout, "%d problem(s); run migrato verify\n", n)
+	}
 	return nil
 }
