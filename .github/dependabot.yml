@@ -1,0 +1,18 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # The module targets Go 1.25; the build image follows it, not ahead of it.
+      - dependency-name: golang
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
