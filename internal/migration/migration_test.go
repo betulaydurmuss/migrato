@@ -1,10 +1,13 @@
 package migration
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 const ordersIndex = `-- Speeds up the customer page.
@@ -90,6 +93,37 @@ func TestLoad(t *testing.T) {
 	_, err = Load(fsys, "db")
 	if err == nil || !strings.Contains(err.Error(), "also used by") || !strings.Contains(err.Error(), "0003_broken.sql") {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestCreate(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "migrations")
+	now := time.Date(2026, 3, 1, 9, 30, 0, 0, time.UTC)
+	p, err := Create(dir, "Create Users!", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(p) != "0001_create_users.sql" || err != nil {
+		t.Fatal(p)
+	}
+	p, _ = Create(dir, "add email", now)
+	if filepath.Base(p) != "0002_add_email.sql" {
+		t.Fatal(p)
+	}
+	src, _ := os.ReadFile(p)
+	if _, err := Parse(filepath.Base(p), []byte(strings.Replace(string(src), "-- migrate:up\n", "-- migrate:up\nSELECT 1;", 1))); err != nil {
+		t.Fatalf("template does not parse once filled: %v", err)
+	}
+	stamped := t.TempDir()
+	if err := os.WriteFile(filepath.Join(stamped, "20260101120000_init.sql"), []byte("-- migrate:up\nSELECT 1;"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = Create(stamped, "next", now)
+	if filepath.Base(p) != "20260301093000_next.sql" {
+		t.Fatal(p)
+	}
+	if _, err := Create(dir, "!!!", now); err == nil {
+		t.Fatal("empty name accepted")
 	}
 }
 

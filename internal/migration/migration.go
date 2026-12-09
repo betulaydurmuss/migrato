@@ -191,24 +191,27 @@ func Create(dir, name string, now time.Time) (string, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
-	existing, err := Load(os.DirFS(dir), ".")
+	// Only names count here: the newest file may still be half written.
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", err
 	}
+	var last int64
+	lastFile := ""
+	for _, e := range entries {
+		if v, _, err := ParseName(e.Name()); err == nil && v > last {
+			last, lastFile = v, e.Name()
+		}
+	}
 	version := int64(1)
 	width := 4
-	if n := len(existing); n > 0 {
-		last := existing[n-1]
-		if last.Version >= 19000101000000 {
-			version = stamp(now)
-			if version <= last.Version {
-				version = last.Version + 1
-			}
-			width = 14
-		} else {
-			version = last.Version + 1
-			width = len(strings.SplitN(last.File, "_", 2)[0])
-		}
+	switch {
+	case last >= 19000101000000:
+		version = max(stamp(now), last+1)
+		width = 14
+	case last > 0:
+		version = last + 1
+		width = len(strings.SplitN(lastFile, "_", 2)[0])
 	}
 	file := filepath.Join(dir, fmt.Sprintf("%0*d_%s.sql", width, version, name))
 	body := "-- migrate:up\n\n\n-- migrate:down\n\n"
