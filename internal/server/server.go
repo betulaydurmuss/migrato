@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -101,6 +102,8 @@ func New(opt Options) *Server {
 	s.mux.Handle("GET /api/migrations/{version}", s.guard(s.migration))
 	s.mux.Handle("GET /api/history", s.guard(s.history))
 	s.mux.Handle("GET /api/lint", s.guard(s.lint))
+	s.mux.Handle("GET /api/run", s.guard(s.lastRun))
+	s.mux.Handle("POST /api/run", s.guard(s.start))
 	s.mux.Handle("GET /api/stream", s.guard(s.stream))
 	s.mux.Handle("GET /", uiHandler())
 	return s
@@ -337,6 +340,114 @@ func (s *Server) lint(w http.ResponseWriter, _ *http.Request) {
 		fs = []lint.Finding{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"findings": fs, "rules": lint.Rules, "disabled": s.opt.Lint.Disabled})
+}
+
+func (s *Server) lastRun(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.run == nil {
+		writeJSON(w, http.StatusOK, nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.run)
+}
+
+// RunRequest asks for a run.
+type RunRequest struct {
+	Action string `json:"action"` // up, down, redo
+	To     int64  `json:"to"`
+	Steps  int    `json:"steps"`
+	By     string `json:"by"`
+}
+
+func (s *Server) start(w http.ResponseWriter, r *http.Request) {
+	if s.opt.Connect == nil {
+		writeError(w, http.StatusForbidden, "this panel only looks; start it with -allow-apply to run migrations from here")
+		return
+	}
+	if r.Header.Get(ActionHeader) == "" {
+		writeError(w, http.StatusForbidden, "missing "+ActionHeader+" header")
+		return
+	}
+	var req RunRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad request body")
+		return
+	}
+	if !slices.Contains([]string{"up", "down", "redo"}, req.Action) {
+		writeError(w, http.StatusBadRequest, "action must be up, down or redo")
+		return
+	}
+	if req.Action == "down" && req.To <= 0 && req.Steps <= 0 {
+		writeError(w, http.StatusBadRequest, "down needs steps or to")
+		return
+	}
+	req.By = strings.TrimSpace(req.By)
+	if req.By == "" || len(req.By) > 64 {
+		writeError(w, http.StatusBadRequest, "say who you are, up to 64 characters, for the history")
+		return
+	}
+	s.mu.Lock()
+	if s.run != nil && s.run.Finished == nil {
+		s.mu.Unlock()
+		writeError(w, http.StatusConflict, "a run started from this panel is still going")
+		return
+	}
+	run := &Run{Action: req.Action, By: req.By, Started: time.Now().UTC(), Events: []migrator.Event{}}
+	s.run = run
+	s.mu.Unlock()
+	go s.execute(run, req)
+	writeJSON(w, http.StatusAccepted, run)
+}
+
+func (s *Server) execute(run *Run, req RunRequest) {
+	ctx := context.Background()
+	finish := func(err error) {
+		now := time.Now().UTC()
+		s.mu.Lock()
+		run.Finished = &now
+		if err != nil && !errors.Is(err, migrator.ErrNothing) {
+			run.Error = err.Error()
+		}
+		s.mu.Unlock()
+		s.broadcast("finished", run)
+		s.broadcast("changed", nil)
+	}
+	files, err := s.opt.Files()
+	if err != nil {
+		finish(err)
+		return
+	}
+	t, err := s.opt.Connect(ctx)
+	if err != nil {
+		finish(err)
+		return
+	}
+	defer t.Close()
+	opt := s.opt.Run
+	opt.Target, opt.Files = t, files
+	opt.By = req.By
+	opt.OnEvent = func(e migrator.Event) {
+		s.mu.Lock()
+		run.Events = append(run.Events, e)
+		s.mu.Unlock()
+		s.broadcast("run", e)
+		if e.Kind == "done" {
+			s.broadcast("changed", nil)
+		}
+	}
+	switch req.Action {
+	case "up":
+		_, err = migrator.Up(ctx, opt, req.To, req.Steps)
+	case "down":
+		_, err = migrator.Down(ctx, opt, req.To, req.Steps)
+	case "redo":
+		_, err = migrator.Redo(ctx, opt)
+	}
+	if s.opt.Log != nil {
+		s.opt.Log.Info("panel run", "action", req.Action, "by", req.By, "error", err)
+	}
+	finish(err)
 }
 
 func (s *Server) broadcast(kind string, v any) {
