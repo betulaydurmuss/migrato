@@ -395,9 +395,11 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 	}
 	run := &Run{Action: req.Action, By: req.By, Started: time.Now().UTC(), Events: []migrator.Event{}}
 	s.run = run
+	reply := *run
+	reply.Events = []migrator.Event{}
 	s.mu.Unlock()
 	go s.execute(run, req)
-	writeJSON(w, http.StatusAccepted, run)
+	writeJSON(w, http.StatusAccepted, reply)
 }
 
 func (s *Server) execute(run *Run, req RunRequest) {
